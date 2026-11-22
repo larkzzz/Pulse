@@ -24,6 +24,7 @@ from app.services import chat_events
 from app.services.demo import DEMO_DOCTOR, DEMO_PASSWORD, DEMO_PATIENT, seed_demo_data
 from app.services.doctor_chat import MAX_MESSAGE_LENGTH, PAGE_SIZE
 from app.services.security import hash_password
+from tests.conftest import logout
 
 OTHER_DOCTOR = "garipova@pestrechi-crb.ru"
 ADMIN = "admin@pestrechi-crb.ru"
@@ -356,7 +357,7 @@ def test_open_chat_loses_access_after_logout_block_or_reassignment(client, patie
     with physician.websocket_connect(path, headers=ORIGIN) as socket:
         assert FIRST_MESSAGE in socket.receive_text()
         if reason == "logout":
-            physician.get("/logout")
+            logout(physician)
         elif reason == "blocked":
             admin.post(f"/admin/doctors/{old_doctor_id}/status", data={"status": "blocked"})
         else:

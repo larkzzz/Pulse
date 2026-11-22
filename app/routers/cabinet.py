@@ -1,5 +1,5 @@
 """Кабинет пациента: свои лекарства, данные и настройки напоминаний."""
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -9,8 +9,12 @@ from sqlalchemy.orm import Session
 from app.access import require_roles
 from app.database import get_db
 from app.models import Medication, User
+from app.notification_contract import local_now, normalize_clock, valid_email
+from app.routers.notifications import PRIVATE, preferences_context
+from app.services import notification_email
 from app.services.admin import list_drugs
 from app.services.intakes import today_label
+from app.services.notification_sync import changed as notifications_changed
 from app.web import templates
 
 router = APIRouter()
@@ -27,11 +31,6 @@ def _cabinet_context(db: Session, user: User, **extra) -> dict:
         },
         "today": today_label(),
         "schedule": sorted(schedule, key=lambda entry: entry.times[0] if entry.times else ""),
-        "notifications": {
-            "push": user.notification_push,
-            "email": user.notification_email,
-            "voice": user.notification_voice,
-        },
         "drugs": [drug.name for drug in list_drugs(db)],
         "meal_options": MEAL_OPTIONS,
         **extra,
@@ -47,7 +46,8 @@ def patient_cabinet(
 ):
     return templates.TemplateResponse(
         request, "patient/cabinet.html",
-        {**_cabinet_context(db, user), "active_tab": "cabinet", "welcome": bool(welcome)},
+        {**_cabinet_context(db, user), **preferences_context(request, db, user),
+         "active_tab": "cabinet", "welcome": bool(welcome)}, headers=PRIVATE,
     )
 
 
@@ -70,15 +70,18 @@ def add_medication(
     errors = {}
     if not form["drug"]:
         errors["drug"] = "Напишите название лекарства"
+    elif len(form["drug"]) > 200:
+        errors["drug"] = "Сократите название до 200 знаков"
     if not form["dose"]:
         errors["dose"] = "Напишите дозу, например «10 мг, 1 таблетка»"
+    elif len(form["dose"]) > 200:
+        errors["dose"] = "Сократите дозу до 200 знаков"
     if not times:
         errors["time1"] = "Укажите хотя бы одно время приёма"
-    for value in times:
-        try:
-            datetime.strptime(value, "%H:%M")
-        except ValueError:
-            errors["time1"] = "Проверьте время приёма"
+    try:
+        times = sorted({normalize_clock(value) for value in times})
+    except ValueError:
+        errors["time1"] = "Проверьте время приёма"
     until_date = None
     if until:
         try:
@@ -91,9 +94,10 @@ def add_medication(
         added = Medication(
             patient=user, drug=form["drug"], dose=form["dose"],
             meal=meal if meal in MEAL_OPTIONS else "не важно",
-            times=times, until=until_date,
+            times=times, start_on=local_now().date(), until=until_date,
         )
         db.add(added)
+        notifications_changed(db, user.id)
         db.commit()
         form = {}
 
@@ -116,6 +120,7 @@ def delete_medication(
     if not entry:
         raise HTTPException(status_code=404)
     db.delete(entry)
+    notifications_changed(db, user.id)
     db.commit()
     return templates.TemplateResponse(
         request, "partials/cabinet_meds.html", _cabinet_context(db, user, form={}, errors={})
@@ -143,33 +148,20 @@ def save_profile(
         errors["first_name"] = "Напишите имя"
     if sum(char.isdigit() for char in form["phone"]) < 10:
         errors["phone"] = "Напишите номер телефона полностью"
-    if "@" not in form["email"]:
+    if not valid_email(form["email"]):
         errors["email"] = "Нужна почта, на неё придут напоминания"
     elif db.scalar(select(User.id).where(User.email == form["email"], User.id != user.id)):
         errors["email"] = "Такая почта уже зарегистрирована"
     if not errors:
+        user = notification_email.lock_user(db, user.id)
+        if form["email"] != user.email:
+            user.notification_email = False
+            notification_email.invalidate(db, user.id)
         for name, value in form.items():
             setattr(user, name, value)
+        notifications_changed(db, user.id)
         db.commit()
     return templates.TemplateResponse(
         request, "partials/cabinet_profile.html",
         _cabinet_context(db, user, form=form, errors=errors, saved=not errors),
-    )
-
-
-@router.post("/cabinet/notifications", response_class=HTMLResponse)
-def save_notifications(
-    request: Request,
-    push: str = Form(""),
-    email: str = Form(""),
-    voice: str = Form(""),
-    user: User = Depends(require_roles("patient")),
-    db: Session = Depends(get_db),
-):
-    user.notification_push = bool(push)
-    user.notification_email = bool(email)
-    user.notification_voice = bool(voice)
-    db.commit()
-    return templates.TemplateResponse(
-        request, "partials/cabinet_notifications.html", _cabinet_context(db, user, saved=True)
     )

@@ -10,6 +10,7 @@ from app.models import Doctor, Drug, Fap, InviteCode, RegistrationRequest, User
 from app.services import admin as admin_service
 from app.services.demo import DEMO_PASSWORD
 from app.services.invites import transition_invite
+from tests.conftest import logout
 
 ADMIN_URLS = [
     "/admin/requests", "/admin/invites", "/admin/patients", "/admin/doctors",
@@ -104,7 +105,7 @@ def test_admin_invite_registers_one_patient_under_selected_doctor(admin_client):
     match = re.search(r"Создан код (PLS-\d{4})", response.text)
     assert match
     code = match.group(1)
-    admin_client.get("/logout")
+    logout(admin_client)
     form = {
         "code": code, "last_name": "Кузнецов", "first_name": "Андрей", "birth_date": "1955-01-02",
         "phone": "+7 917 111-22-33", "email": "kuznetsov@example.test", "consent": "1",
@@ -143,7 +144,7 @@ def test_approve_request_activates_patient(admin_client):
         assert registration.patient.doctor_id == 2
         assert registration.reviewer.role == "admin"
 
-    admin_client.get("/logout")
+    logout(admin_client)
     response = admin_client.post(
         "/login", data={"email": "petrov@mail.ru", "password": DEMO_PASSWORD}
     )
@@ -176,7 +177,7 @@ def test_reject_request_shows_reason_to_patient(admin_client):
     })
     assert "Заявка отклонена" in response.text
 
-    admin_client.get("/logout")
+    logout(admin_client)
     response = admin_client.post(
         "/login", data={"email": "petrov@mail.ru", "password": DEMO_PASSWORD}
     )
@@ -228,7 +229,7 @@ def test_create_and_block_doctor(admin_client):
 
     response = admin_client.post(f"/admin/doctors/{doctor_id}/status", data={"status": "blocked"})
     assert "заблокирована" in response.text
-    admin_client.get("/logout")
+    logout(admin_client)
     response = admin_client.post("/login", data={
         "email": "valeeva@pestrechi-crb.ru", "password": "doctor123",
     })
@@ -236,7 +237,7 @@ def test_create_and_block_doctor(admin_client):
     admin_client.post("/login", data={"email": "admin@pestrechi-crb.ru", "password": DEMO_PASSWORD})
     response = admin_client.post(f"/admin/doctors/{doctor_id}/status", data={"status": "active"})
     assert "разблокирована" in response.text
-    admin_client.get("/logout")
+    logout(admin_client)
     response = admin_client.post("/login", data={
         "email": "valeeva@pestrechi-crb.ru", "password": "doctor123",
     })
@@ -268,7 +269,7 @@ def test_drug_reference_and_patient_cabinet(admin_client):
     response = admin_client.post(f"/admin/references/drugs/{drug_id}", data={"name": "Индопамид ретард"})
     assert "Название препарата сохранено" in response.text
 
-    admin_client.get("/logout")
+    logout(admin_client)
     admin_client.post("/login", data={"email": "galina.smirnova@mail.ru", "password": DEMO_PASSWORD})
     assert "Индопамид ретард" in admin_client.get("/cabinet").text
 

@@ -1,4 +1,5 @@
 import os
+import re
 
 os.environ["APP_ENV"] = "test"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -10,6 +11,13 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import Fap
 from app.services.demo import DEMO_PASSWORD, seed_demo_data
+
+
+def logout(client):
+    page = client.get("/logout", follow_redirects=False)
+    token = re.search(r'name="logout_csrf" value="([^"]+)"', page.text)[1]
+    response = client.post("/logout", data={"logout_csrf": token}, follow_redirects=False)
+    assert response.headers["Location"] == "/login"
 
 
 @pytest.fixture

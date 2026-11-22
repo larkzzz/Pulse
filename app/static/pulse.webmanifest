@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Пульс",
+  "short_name": "Пульс",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "/static/icons/pulse.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}

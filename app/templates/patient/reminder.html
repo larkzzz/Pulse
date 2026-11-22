@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Напоминание · Пульс{% endblock %}
+{% block body_class %}patient{% endblock %}
+{% block main_class %}patient-main{% endblock %}
+{% block header %}{% include "partials/patient_header.html" %}{% endblock %}
+{% block content %}
+<div class="reminder-page" hx-history="false">
+  <div class="page-head">
+    <p class="page-head__date">{{ event_day }}</p>
+    <h1 class="page-head__title">Напоминание о лекарстве</h1>
+  </div>
+  {% if med %}
+    <section class="next-card" aria-labelledby="reminder-title">
+      <p class="next-card__label">По расписанию · московское время</p>
+      <p class="next-card__time">{{ event.clock }}</p>
+      <h2 class="next-card__drug" id="reminder-title">{{ med.drug }}</h2>
+      <p class="next-card__dose">{{ med.dose }}, {{ med.meal }}</p>
+      {% if taken %}
+        <p class="toast-ok reminder-mark" role="status">Уже отмечено: лекарство принято.</p>
+      {% elif current_day %}
+        <form method="post" action="{{ event.path }}">
+          <input type="hidden" name="notification_csrf" value="{{ notification_csrf }}">
+          <button class="btn-take" type="submit">Лекарство принято</button>
+        </form>
+      {% else %}
+        <p class="next-card__done">Это напоминание за прошлый день. Отметку можно поставить только за сегодня.</p>
+      {% endif %}
+    </section>
+    {% if voice %}
+    <section class="panel reminder-voice" aria-labelledby="reminder-voice-title">
+      <h2 class="panel__title" id="reminder-voice-title">Прослушать напоминание</h2>
+      {% if voice_available %}
+        <p class="panel__hint" id="voice-hint">Нажмите кнопку воспроизведения. Если звука нет, прочитайте напоминание выше. Для озвучки Яндексу передаётся текст, без данных профиля.</p>
+        <audio controls preload="none" src="{{ event.path }}/audio" aria-describedby="voice-hint"
+               aria-label="Озвучка напоминания">Ваш браузер не воспроизводит звук.</audio>
+      {% else %}
+        <p class="panel__hint mb-0">Озвучка пока недоступна. Текст напоминания выше.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  {% else %}
+    <div class="panel">Это напоминание больше недоступно. Откройте расписание на сегодня.</div>
+  {% endif %}
+  <a href="/" class="btn-ghost btn-link-like reminder-back">К лекарствам на сегодня</a>
+</div>
+{% endblock %}
+{% block bottom_nav %}{% with variant="bottom" %}{% include "partials/patient_nav.html" %}{% endwith %}{% endblock %}

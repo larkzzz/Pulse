@@ -41,7 +41,7 @@ class User(Base):
     clinic: Mapped[str] = mapped_column(String(200), default="ГАУЗ «Пестречинская ЦРБ»")
     doctor_id: Mapped[int | None] = mapped_column(ForeignKey("doctors.id"), nullable=True)
     notification_push: Mapped[bool] = mapped_column(Boolean, default=True)
-    notification_email: Mapped[bool] = mapped_column(Boolean, default=True)
+    notification_email: Mapped[bool] = mapped_column(Boolean, default=False)
     notification_voice: Mapped[bool] = mapped_column(Boolean, default=True)
 
     doctor: Mapped[Doctor | None] = relationship(
@@ -127,6 +127,7 @@ class Medication(Base):
     dose: Mapped[str] = mapped_column(String(200))
     meal: Mapped[str] = mapped_column(String(30), default="не важно")
     times: Mapped[list[str]] = mapped_column(JSON, default=list)
+    start_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     until: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     patient: Mapped[User] = relationship(back_populates="medications")
@@ -170,6 +171,60 @@ class LoginSession(Base):
     id: Mapped[str] = mapped_column(String(48), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    browser_id: Mapped[str] = mapped_column(String(48), unique=True)
+    endpoint_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    subscription: Mapped[dict] = mapped_column(JSON)
+
+
+class NotificationEmail(Base):
+    """Код и подтверждение привязаны к текущему адресу аккаунта."""
+
+    __tablename__ = "notification_emails"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    address: Mapped[str] = mapped_column(String(254))
+    nonce: Mapped[str | None] = mapped_column(String(32))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_request: Mapped[datetime | None] = mapped_column(DateTime)
+    day_requests: Mapped[int] = mapped_column(default=0)
+    attempts: Mapped[int] = mapped_column(default=0)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SpeechQuota(Base):
+    __tablename__ = "speech_quotas"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime)
+    attempts: Mapped[int]
+
+
+class NotificationSync(Base):
+    """Версия снимка и отметка несинхронизированных изменений. Без полей профиля."""
+
+    __tablename__ = "notification_sync"
+
+    user_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    version: Mapped[int]
+    next_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+
+
+class NotificationChatOutbox(Base):
+    __tablename__ = "notification_chat_outbox"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    patient_id: Mapped[int]
+    doctor_user_id: Mapped[int]
+    to_role: Mapped[str] = mapped_column(String(10))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    next_at: Mapped[datetime] = mapped_column(DateTime, index=True)
 
 
 class DoctorMessage(Base):

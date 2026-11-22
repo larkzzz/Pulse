@@ -21,7 +21,7 @@
       <input id="{{ name }}" name="{{ name }}" type="{{ type }}" autocomplete="{{ auto }}"
              value="{{ form.get(name, '') }}"
              {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
-      {% if name == "email" %}<p class="panel__hint mb-0">На почту придёт копия каждого напоминания.</p>{% endif %}
+      {% if name == "email" %}<p class="panel__hint mb-0">Чтобы получать письма, подтвердите адрес в настройках напоминаний. Новый адрес нужно подтвердить снова.</p>{% endif %}
       {% with name=name %}{% include "partials/field_error.html" %}{% endwith %}
     </div>
     {% endfor %}

@@ -13,6 +13,7 @@ from app.models import Fap, User
 from app.routers import auth, help
 from app.services.demo import DEMO_PASSWORD
 from app.services.invites import limited_code_status
+from tests.conftest import logout
 
 
 @pytest.mark.parametrize("url", [
@@ -201,13 +202,13 @@ def test_login_checks_password_and_redirects_by_status(client):
         "/login", data={"email": "galina.smirnova@mail.ru", "password": DEMO_PASSWORD}
     )
     assert response.headers["HX-Redirect"] == "/"
-    client.get("/logout")
+    logout(client)
     response = client.post("/login", data={"email": "petrov@mail.ru", "password": DEMO_PASSWORD})
     assert response.headers["HX-Redirect"] == "/pending"
 
 
 def test_logout_clears_session(patient_client):
-    patient_client.get("/logout")
+    logout(patient_client)
     assert patient_client.get("/", follow_redirects=False).status_code == 303
 
 
@@ -220,7 +221,7 @@ def test_logged_out_cookie_does_not_open_protected_pages(client, email, routes):
     client.post("/login", data={"email": email, "password": DEMO_PASSWORD})
     cookie = client.cookies["pulse_session"]
     assert all(client.get(route, follow_redirects=False).status_code == 200 for route in routes)
-    client.get("/logout")
+    logout(client)
     headers = {"Cookie": f"pulse_session={cookie}"}
     for route in routes:
         response = client.get(route, headers=headers, follow_redirects=False)
@@ -324,7 +325,7 @@ def test_profile_email_is_used_for_login(patient_client):
         "phone": "+7 917 555-12-34", "email": "new.galina@mail.ru",
     })
     assert "Сохранено" in response.text
-    patient_client.get("/logout")
+    logout(patient_client)
     response = patient_client.post(
         "/login", data={"email": "new.galina@mail.ru", "password": DEMO_PASSWORD}
     )

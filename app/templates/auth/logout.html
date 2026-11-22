@@ -1,0 +1,11 @@
+{% extends "auth/layout.html" %}
+{% block title %}Выход · Пульс{% endblock %}
+{% block auth_card %}
+<h1 class="auth-card__title" id="auth-title">Выйти из «Пульса»?</h1>
+<p>Уведомления на этом устройстве отключатся. Их можно подключить снова после входа.</p>
+<form class="form-big" method="post" action="/logout">
+  <input type="hidden" name="logout_csrf" value="{{ logout_csrf }}">
+  <button type="submit" class="btn-main">Выйти</button>
+</form>
+<a class="btn-second btn-link-like" href="{{ back }}">Остаться в приложении</a>
+{% endblock %}

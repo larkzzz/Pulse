@@ -2,7 +2,7 @@
 
 Запуск: uvicorn app.main:app --reload
 """
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
@@ -13,8 +13,9 @@ from app import models
 from app.access import AccessDenied, AuthenticationRequired
 from app.config import BASE_DIR, settings
 from app.database import Base, SessionLocal, engine, migrate_schema
-from app.routers import admin, assistant, auth, cabinet, doctor, doctor_chat, help, patient
-from app.services import chat_events
+from app.routers import admin, assistant, auth, cabinet, doctor, doctor_chat, help, notifications, patient
+from app.services import chat_events, notification_sync
+from app.services.background import periodic
 from app.services.demo import seed_demo_data
 from app.services.sessions import MAX_AGE
 
@@ -26,7 +27,14 @@ async def lifespan(_: FastAPI):
     if settings.is_dev:
         with SessionLocal() as db:
             seed_demo_data(db)
-    async with chat_events.listen(engine):
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(chat_events.listen(engine))
+        if settings.notifications_enabled:
+            with SessionLocal.begin() as db:
+                notification_sync.bootstrap(db)
+            await stack.enter_async_context(periodic(
+                notification_sync.RelayLoop(SessionLocal, settings), 3, "Синхронизация уведомлений",
+            ))
         yield
 
 
@@ -62,3 +70,4 @@ app.include_router(help.router)
 app.include_router(assistant.router)
 app.include_router(doctor.router)
 app.include_router(doctor_chat.router)
+app.include_router(notifications.router)

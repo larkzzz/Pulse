@@ -1,0 +1,9 @@
+{% extends "doctor/layout.html" %}
+{% set page_title = "Уведомления" %}
+{% block title %}Уведомления врача · Пульс{% endblock %}
+{% block doctor_content %}
+<div id="notifications" class="notification-settings">
+  {% include "partials/cabinet_notifications.html" %}
+</div>
+{% endblock %}
+{% block scripts %}{% include "partials/push_script.html" %}{% endblock %}

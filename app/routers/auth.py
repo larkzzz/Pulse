@@ -1,7 +1,7 @@
 """Вход, выход и регистрация пациента."""
 import hmac
 import secrets
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models import RegistrationRequest, User
-from app.services import sessions
+from app.notification_contract import utc_now
+from app.services import notification_email, notification_sync, push_devices, sessions
 from app.services.accounts import oms_is_valid, validate_profile
 from app.services.help import phone_href
 from app.services.invites import code_status, limited_code_status, normalize_code, transition_invite
@@ -41,8 +42,13 @@ def _code_status(request: Request, db: Session, raw: str):
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
-    return templates.TemplateResponse(request, "auth/login.html", _auth_context())
+def login_page(request: Request, from_notice: bool = False):
+    if not from_notice:
+        request.session.pop("notification_next", None)
+    return templates.TemplateResponse(
+        request, "auth/login.html", _auth_context(from_notice=from_notice),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/login", response_class=HTMLResponse)
@@ -50,6 +56,7 @@ def login(
     request: Request,
     email: str = Form(""),
     password: str = Form(""),
+    from_notice: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     email = email.strip().lower()
@@ -67,19 +74,51 @@ def login(
         errors["email"] = "Учётная запись заблокирована. Позвоните в регистратуру"
     if errors:
         return templates.TemplateResponse(
-            request, "partials/login_form.html", _auth_context(form={"email": email}, errors=errors)
+            request, "partials/login_form.html", _auth_context(
+                form={"email": email}, errors=errors, from_notice=from_notice,
+            )
         )
+    next_page = request.session.pop("notification_next", None)
+    push_devices.detach(db, push_devices.browser_id(request.cookies.get(push_devices.COOKIE)), except_user_id=user.id)
     sessions.start(db, request.session, user.id)
     if user.status in ("pending", "rejected"):
         return htmx_redirect("/pending")
+    if (from_notice and isinstance(next_page, list) and len(next_page) == 3 and next_page[0] == user.role
+            and next_page[2] > int(utc_now().replace(tzinfo=UTC).timestamp())):
+        return htmx_redirect(next_page[1])
     return htmx_redirect(ROLE_HOME[user.role])
 
 
-@router.get("/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
+def _logout_csrf(request: Request) -> str:
+    login_id = request.session.get("login_id")
+    return hmac.digest(settings.secret_key.encode(), f"logout:{login_id}".encode(), "sha256").hex() if login_id else ""
+
+
+@router.get("/logout", response_class=HTMLResponse)
+def logout_page(request: Request, db: Session = Depends(get_db)):
+    token = _logout_csrf(request)
+    if not token:
+        return RedirectResponse("/login", status_code=303)
+    user = sessions.session_user(db, request.session, statuses=("active", "pending", "rejected"))
+    back = (ROLE_HOME.get(user.role, "/") if user.status == "active" else "/pending") if user else "/login"
+    return templates.TemplateResponse(request, "auth/logout.html", {"logout_csrf": token, "back": back},
+                                      headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+
+
+@router.post("/logout")
+def logout(request: Request, logout_csrf: str = Form(""), db: Session = Depends(get_db)):
+    expected = _logout_csrf(request)
+    if not expected or not logout_csrf.isascii() or not hmac.compare_digest(expected, logout_csrf):
+        return RedirectResponse("/logout", status_code=303)
+    user = sessions.session_user(db, request.session, statuses=("active", "pending", "rejected", "blocked"))
+    if user:
+        notification_email.lock_user(db, user.id)
+        push_devices.remove(db, user.id, push_devices.browser_id(request.cookies.get(push_devices.COOKIE)))
     sessions.end(db, request.session)
     db.commit()
-    return RedirectResponse("/login", status_code=303)
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(push_devices.COOKIE, httponly=True, secure=settings.app_env == "prod", samesite="lax")
+    return response
 
 
 @router.get("/register", response_class=HTMLResponse)
@@ -172,6 +211,8 @@ def register(
                     errors={"code": error or "Код больше не действует. Попросите новый код в регистратуре"},
                 ),
             )
+    notification_sync.changed(db, user.id)
+    push_devices.detach(db, push_devices.browser_id(request.cookies.get(push_devices.COOKIE)), except_user_id=user.id)
     sessions.start(db, request.session, user.id)
     if mode == "request":
         return htmx_redirect("/pending")

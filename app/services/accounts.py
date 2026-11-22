@@ -1,6 +1,8 @@
 """Проверка данных при регистрации и в профиле."""
 from datetime import date
 
+from app.notification_contract import valid_email
+
 
 def validate_profile(form: dict, password: str, password2: str, taken_emails: set[str]) -> dict:
     """Ошибки в полях регистрации: {имя поля: понятный текст}."""
@@ -17,7 +19,7 @@ def validate_profile(form: dict, password: str, password2: str, taken_emails: se
         errors["birth_date"] = "Укажите дату рождения"
     if sum(c.isdigit() for c in form["phone"]) < 10:
         errors["phone"] = "Напишите номер телефона полностью, например +7 917 555-12-34"
-    if "@" not in form["email"]:
+    if not valid_email(form["email"]):
         errors["email"] = "Нужна почта, на неё будут приходить напоминания"
     elif form["email"] in taken_emails:
         errors["email"] = "Такая почта уже зарегистрирована. Попробуйте войти"

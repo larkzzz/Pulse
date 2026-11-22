@@ -42,6 +42,19 @@ class Settings:
     smtp_user: str = _env("SMTP_USER")
     smtp_password: str = _env("SMTP_PASSWORD")
 
+    notification_service_url: str = _env("NOTIFICATION_SERVICE_URL", "http://127.0.0.1:8001")
+    notification_service_token: str = _env("NOTIFICATION_SERVICE_TOKEN")
+    notification_database_url: str = _env("NOTIFICATION_DATABASE_URL", "sqlite:///./notifications.db")
+    notification_test_email: str = _env("NOTIFICATION_TEST_EMAIL")
+    vapid_public_key: str = _env("VAPID_PUBLIC_KEY")
+    vapid_private_key: str = _env("VAPID_PRIVATE_KEY")
+    vapid_subject: str = _env("VAPID_SUBJECT")
+    speechkit_api_key: str = _env("SPEECHKIT_API_KEY")
+
+    @property
+    def notifications_enabled(self) -> bool:
+        return self.app_env != "test" and bool(self.notification_service_url and self.notification_service_token)
+
     @property
     def is_dev(self) -> bool:
         return self.app_env == "dev"

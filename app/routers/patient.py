@@ -1,22 +1,22 @@
 """Главная пациента: ближайший приём и лекарства на сегодня."""
-from datetime import date, datetime
+from datetime import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access import require_roles
 from app.database import get_db
-from app.models import Intake, Medication, User
-from app.services.intakes import patient_day
+from app.models import User
+from app.notification_contract import local_now
+from app.services.intakes import mark_taken, own_intake, patient_day
 from app.web import templates
 
 router = APIRouter()
 
 
 def _home_context(db: Session, user: User) -> dict:
-    return {"patient": user, **patient_day(db, user.id, date.today())}
+    return {"patient": user, **patient_day(db, user.id, local_now().date())}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -38,30 +38,20 @@ def take_intake(
     user: User = Depends(require_roles("patient")),
     db: Session = Depends(get_db),
 ):
-    if len(key) != 4 or not key.isdigit():
+    if len(key) != 4 or not key.isascii() or not key.isdecimal():
         raise HTTPException(status_code=404)
     intake_time = f"{key[:2]}:{key[2:]}"
     try:
-        datetime.strptime(intake_time, "%H:%M")
+        time.fromisoformat(intake_time)
     except ValueError as exc:
         raise HTTPException(status_code=404) from exc
-    entry = db.scalar(select(Medication).where(
-        Medication.id == schedule_id, Medication.user_id == user.id
-    ))
-    if not entry or intake_time not in entry.times:
+    today = local_now().date()
+    entry = own_intake(db, user.id, schedule_id, today, intake_time)
+    if not entry:
         raise HTTPException(status_code=404)
 
-    today = date.today()
-    taken = db.scalar(select(Intake).where(
-        Intake.medication_id == entry.id,
-        Intake.intake_date == today,
-        Intake.time == intake_time,
-    ))
-    if not taken:
-        db.add(Intake(
-            medication=entry, intake_date=today, time=intake_time, taken_at=datetime.now()
-        ))
-        db.commit()
+    mark_taken(db, user.id, entry.id, today, intake_time)
+    db.commit()
     return templates.TemplateResponse(
         request, "partials/today.html", {**_home_context(db, user), "just_taken": entry}
     )

@@ -28,7 +28,7 @@
     <div id="profile">
       {% with form=profile_form, errors={} %}{% include "partials/cabinet_profile.html" %}{% endwith %}
     </div>
-    <div id="notifications">
+    <div id="notifications" hx-history="false">
       {% include "partials/cabinet_notifications.html" %}
     </div>
 
@@ -47,3 +47,4 @@
 {% endblock %}
 
 {% block bottom_nav %}{% with variant="bottom" %}{% include "partials/patient_nav.html" %}{% endwith %}{% endblock %}
+{% block scripts %}{% include "partials/push_script.html" %}{% endblock %}

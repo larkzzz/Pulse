@@ -29,6 +29,13 @@ def migrate_schema(target_engine=engine) -> None:
             connection.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_doctors_user_id ON doctors (user_id)"
             ))
+        if schema.has_table("medications") and "start_on" not in {
+            column["name"] for column in schema.get_columns("medications")
+        }:
+            if connection.dialect.name == "postgresql":
+                connection.execute(text("ALTER TABLE medications ADD COLUMN IF NOT EXISTS start_on DATE"))
+            else:
+                connection.execute(text("ALTER TABLE medications ADD COLUMN start_on DATE"))
         if connection.dialect.name == "sqlite" and schema.has_table("assistant_chats"):
             # В SQLite разработки внешние ключи не включены. PostgreSQL использует ON DELETE CASCADE.
             connection.exec_driver_sql("""
@@ -47,6 +54,23 @@ def migrate_schema(target_engine=engine) -> None:
                     DELETE FROM doctor_messages WHERE patient_id = OLD.id;
                     UPDATE doctor_messages SET sender_id = NULL WHERE sender_id = OLD.id;
                     DELETE FROM login_sessions WHERE user_id = OLD.id;
+                END
+            """)
+        if connection.dialect.name == "sqlite" and schema.has_table("push_subscriptions"):
+            connection.exec_driver_sql("""
+                CREATE TRIGGER IF NOT EXISTS delete_push_subscriptions_with_user
+                AFTER DELETE ON users
+                BEGIN
+                    DELETE FROM push_subscriptions WHERE user_id = OLD.id;
+                END
+            """)
+        if connection.dialect.name == "sqlite" and schema.has_table("notification_emails"):
+            connection.exec_driver_sql("""
+                CREATE TRIGGER IF NOT EXISTS delete_notification_settings_with_user
+                AFTER DELETE ON users
+                BEGIN
+                    DELETE FROM notification_emails WHERE user_id = OLD.id;
+                    DELETE FROM speech_quotas WHERE user_id = OLD.id;
                 END
             """)
 

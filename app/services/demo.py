@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Doctor, DoctorMessage, Drug, Intake, InviteCode, Medication, RegistrationRequest, User
+from app.notification_contract import local_now
 from app.services.security import hash_password
 
 DEMO_PASSWORD = "demo1234"
@@ -68,7 +69,7 @@ def _seed_users(db: Session) -> None:
     ])
     db.flush()
 
-    today = date.today()
+    today = local_now().date()
     db.add_all([
         InviteCode(
             code="PLS-4827", doctor=safin, patient_hint="Иванов П. С.",

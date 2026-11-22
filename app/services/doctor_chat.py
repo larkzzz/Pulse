@@ -9,7 +9,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
 
 from app.models import Doctor, DoctorMessage, User
-from app.services import chat_events
+from app.services import chat_events, notification_sync
 from app.services.sessions import session_users
 
 MAX_MESSAGE_LENGTH = 2000
@@ -165,4 +165,5 @@ def save_message(
         if not previous or previous.patient_id != patient_id or previous.text != text:
             raise SubmissionConflict("Этот текст не отправлен. Черновик сохранён. Проверьте его и нажмите «Отправить».")
         return
+    notification_sync.enqueue_chat(db, patient_id, doctor_id, cookie["user_id"])
     chat_events.commit_message(db, patient_id)

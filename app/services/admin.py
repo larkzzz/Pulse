@@ -1,5 +1,4 @@
 """Операции кабинета администратора."""
-import re
 from datetime import date, datetime
 
 from sqlalchemy import select, update
@@ -7,8 +6,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Doctor, Drug, Fap, InviteCode, RegistrationRequest, User
+from app.notification_contract import valid_email
 from app.services import invites
 from app.services.help import has_demo_fap_data, is_demo_fap, phone_href
+from app.services.notification_sync import changed as notifications_changed
 from app.services.security import hash_password
 
 
@@ -122,6 +123,7 @@ def review_request(
     if decision == "approve":
         registration.patient.doctor = doctor
     registration.patient.status = patient_status
+    notifications_changed(db, registration.user_id)
     db.commit()
     return registration
 
@@ -140,6 +142,7 @@ def reassign_patient(db: Session, patient_id: int, doctor_id: int) -> User:
         raise AdminError("Пациент не найден")
     doctor = _active_doctor(db, doctor_id, "Выберите врача с действующей учётной записью")
     patient.doctor = doctor
+    notifications_changed(db, patient.id)
     db.commit()
     return patient
 
@@ -167,7 +170,7 @@ def create_doctor(
         raise AdminError("Сократите ФИО врача: до 100 знаков в поле и до 200 всего")
     if len(specialty) > 100:
         raise AdminError("Специальность должна быть не длиннее 100 знаков")
-    if len(email) > 320 or not re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", email):
+    if not valid_email(email):
         raise AdminError("Проверьте электронную почту врача")
     if db.scalar(select(User.id).where(User.email == email)):
         raise AdminError("Учётная запись с такой почтой уже есть")
@@ -190,6 +193,8 @@ def create_doctor(
     )
     db.add_all([account, doctor])
     try:
+        db.flush()
+        notifications_changed(db, account.id)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -206,6 +211,7 @@ def set_doctor_status(db: Session, doctor_id: int, status: str) -> Doctor:
     if status not in ("active", "blocked"):
         raise AdminError("Некорректный статус учётной записи")
     doctor.account.status = status
+    notifications_changed(db, doctor.account.id)
     db.commit()
     return doctor
 

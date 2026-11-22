@@ -13,6 +13,7 @@
     <nav class="admin-subnav doctor-nav" aria-label="Разделы кабинета">
       <a href="/doctor" {% if active_section == "patients" %}class="is-active" aria-current="page"{% endif %}>Пациенты</a>
       <a href="/doctor/invites" {% if active_section == "invites" %}class="is-active" aria-current="page"{% endif %}>Коды приглашения</a>
+      <a href="/doctor/notifications" {% if active_section == "notifications" %}class="is-active" aria-current="page"{% endif %}>Уведомления</a>
     </nav>
   </div>
   {% block doctor_content %}{% endblock %}

@@ -17,6 +17,7 @@ from app.access import AccessDenied, require_roles
 from app.config import settings
 from app.database import get_db
 from app.models import Doctor, InviteCode, User
+from app.notification_contract import local_now
 from app.routers.doctor_chat import PRIVATE, chat_context, composer_context
 from app.services import doctor_chat, invites
 from app.services.intakes import patient_day
@@ -45,7 +46,7 @@ def _patients_page(request: Request, db: Session, doctor: Doctor, patient_id: in
         "doctor": doctor, "active_section": "patients", "patients": patients, "patient": patient,
     }
     if patient is not None:
-        context.update(patient_day(db, patient.id, date.today()))
+        context.update(patient_day(db, patient.id, local_now().date()))
         context.update(chat_context(db, patient.id, doctor.account))
         context.update(composer_context(request, patient.id, doctor.id))
     return templates.TemplateResponse(request, "doctor/patients.html", context, headers=PRIVATE)

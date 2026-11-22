@@ -1,27 +1,75 @@
 <section class="panel" aria-labelledby="notify-title">
-  <h2 class="panel__title" id="notify-title">Как напоминать</h2>
+  <h2 class="panel__title" id="notify-title">{{ "Как напоминать" if notification_role == "patient" else "Новые сообщения" }}</h2>
 
-  {% if saved %}
-  <p class="toast-ok" role="status">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
-    Сохранено
-  </p>
+  {% if notifications_saved %}
+  <p class="notice-card" role="status">Настройки сохранены.</p>
   {% endif %}
 
-  <form hx-post="/cabinet/notifications" hx-target="#notifications" hx-trigger="change">
-    {% for name, title, hint in [
-      ("push", "Уведомление на телефоне", "Сообщение на экране в нужное время"),
-      ("email", "Письмо на почту", "Копия напоминания, если уведомление не пришло"),
-      ("voice", "Голосом", "Напоминание прочитает приятный голос"),
+  <form action="{{ notification_action }}" method="post" hx-post="{{ notification_action }}"
+        hx-target="#notifications" hx-disabled-elt="find button">
+    <input type="hidden" name="notification_csrf" value="{{ notification_csrf }}">
+    {% set patient = notification_role == "patient" %}
+    {% set options = [
+      ("push", "Уведомления на устройствах", "На каждом устройстве нужно включить их отдельно"),
+      ("email", "Письма на почту", "Напоминания с названием и дозой лекарства, а также уведомления от врача" if patient else "Письмо о новом сообщении, без текста переписки"),
     ] %}
+    {% if patient %}
+      {% set options = options + [("voice", "Голосом", "Напоминание можно прослушать после открытия")] %}
+    {% endif %}
+    {% for name, title, hint in options %}
     <label class="switch">
       <span class="switch__text">
         <strong>{{ title }}</strong>
         <span>{{ hint }}</span>
       </span>
-      <input type="checkbox" role="switch" name="{{ name }}" value="1" {% if notifications[name] %}checked{% endif %}>
+      <input type="checkbox" role="switch" name="{{ name }}" value="1" {% if notifications[name] %}checked{% endif %}
+             {% if name == "email" and not email_confirmed %}disabled aria-describedby="notification-email-hint"{% endif %}>
       <span class="switch__track" aria-hidden="true"></span>
     </label>
     {% endfor %}
+    <button type="submit" class="btn-ghost notify-button">Сохранить настройки</button>
   </form>
+
+  <div class="notify-device">
+    <h3>Подтверждение почты</h3>
+    {% if email_notice %}<p role="status" class="notice-card">{{ email_notice }}</p>{% endif %}
+    {% if email_confirmed %}
+      <p class="panel__hint mb-0">Адрес {{ notification_address }} подтверждён.</p>
+    {% else %}
+      <p class="panel__hint" id="notification-email-hint">Подтвердите адрес {{ notification_address }}, чтобы включить письма.</p>
+      {% if email_confirmation_available %}
+        {% if email_pending %}
+        <form class="form-big mb-2" action="/notifications/email/confirm" method="post"
+              hx-post="/notifications/email/confirm" hx-target="#notifications" hx-disabled-elt="find button">
+          <input type="hidden" name="notification_csrf" value="{{ notification_csrf }}">
+          <div class="field">
+            <label for="email-code">Код из письма</label>
+            <input id="email-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                   pattern="[0-9]{8}" maxlength="8" required>
+          </div>
+          <button type="submit" class="btn-second notify-button">Подтвердить адрес</button>
+        </form>
+        {% endif %}
+        <form action="/notifications/email/request" method="post" hx-post="/notifications/email/request"
+              hx-target="#notifications" hx-disabled-elt="find button">
+          <input type="hidden" name="notification_csrf" value="{{ notification_csrf }}">
+          <button type="submit" class="btn-ghost notify-button">{{ "Отправить новый код" if email_pending else "Отправить код на почту" }}</button>
+        </form>
+      {% else %}
+        <p class="panel__hint mb-0">Подтверждение почты пока недоступно.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+
+  {% if push_public_key %}
+  <div class="notify-device" data-push-device data-key="{{ push_public_key }}"
+       data-token="{{ notification_csrf }}" data-subscribed="no" data-enabled="{{ 'yes' if notifications.push else 'no' }}">
+    <h3>Это устройство</h3>
+    <p class="panel__hint" role="status" data-push-status>Проверяем, доступны ли уведомления…</p>
+    <button type="button" class="btn-second notify-button" data-push-toggle hidden>Включить на этом устройстве</button>
+    <noscript><p class="panel__hint mb-0">Включите JavaScript, чтобы подключить уведомления на этом устройстве.</p></noscript>
+  </div>
+  {% else %}
+  <p class="panel__hint notify-device mb-0">Подключение уведомлений на устройстве пока недоступно.</p>
+  {% endif %}
 </section>
