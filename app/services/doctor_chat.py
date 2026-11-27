@@ -3,13 +3,13 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, literal, or_, select
+from sqlalchemy import and_, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
 
 from app.models import Doctor, DoctorMessage, User
-from app.services import chat_events, notification_sync
+from app.services import notification_sync
 from app.services.sessions import session_users
 
 MAX_MESSAGE_LENGTH = 2000
@@ -29,15 +29,11 @@ class ChatUnavailable(MessageError):
 
 
 @dataclass
-class Room:
-    doctor_id: int
+class ChatUpdate:
     viewer_id: int
     messages: list[DoctorMessage]
     older: int | None
-
-    @property
-    def version(self) -> tuple[tuple[int, ...], bool]:
-        return tuple(message.id for message in self.messages), self.older is not None
+    replace: bool
 
 
 def assigned_patients(db: Session, doctor_id: int) -> list[User]:
@@ -81,7 +77,7 @@ def _page(rows: list[DoctorMessage]) -> tuple[list[DoctorMessage], int | None]:
     return rows[:PAGE_SIZE], rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None
 
 
-def _room_access(cookie: dict, patient_id: int, doctor_id: int | None):
+def _room_access(cookie: dict, patient_id: int, doctor_id: int | None, *, lock_patient: bool = False):
     patient, account = aliased(User), aliased(User)
     query = (
         session_users(cookie)
@@ -95,36 +91,31 @@ def _room_access(cookie: dict, patient_id: int, doctor_id: int | None):
                 and_(User.role == "doctor", User.id == account.id)),
         )
     )
-    return query.where(Doctor.id == doctor_id) if doctor_id is not None else query
+    if doctor_id is not None:
+        query = query.where(Doctor.id == doctor_id)
+    return query.with_for_update(of=patient) if lock_patient else query
 
 
-def room(db: Session, cookie: dict, patient_id: int, doctor_id: int | None) -> Room | None:
-    # Проверяем доступ и выбираем сообщения одним запросом, в одном снимке данных.
+def updates(db: Session, cookie: dict, patient_id: int, doctor_id: int | None, after: int) -> ChatUpdate | None:
+    # Доступ, граница страницы и новые тексты читаются в одном снимке.
+    # Для старых сообщений читаем только ID; даже пустая переписка даёт строку при наличии доступа.
+    latest = (
+        select(DoctorMessage.id).where(DoctorMessage.patient_id == patient_id)
+        .order_by(DoctorMessage.id.desc()).limit(PAGE_SIZE + 1).subquery()
+    )
     query = (
         _room_access(cookie, patient_id, doctor_id)
-        .outerjoin(DoctorMessage, DoctorMessage.patient_id == patient_id)
-        .with_only_columns(Doctor.id, User.id, DoctorMessage, maintain_column_froms=True)
-        .order_by(DoctorMessage.id.desc()).limit(PAGE_SIZE + 1)
+        .outerjoin(latest, true())
+        .outerjoin(DoctorMessage, and_(DoctorMessage.id == latest.c.id, latest.c.id > after))
+        .with_only_columns(User.id, latest.c.id, DoctorMessage, maintain_column_froms=True)
+        .order_by(latest.c.id.desc())
     )
     rows = db.execute(query).all()
     if not rows:
         return None
-    messages, older = _page([row[2] for row in rows if row[2] is not None])
-    return Room(rows[0][0], rows[0][1], messages, older)
-
-
-def room_version(db: Session, cookie: dict, patient_id: int, doctor_id: int) -> tuple[tuple[int, ...], bool] | None:
-    """Резервная сверка без загрузки текстов. Пустой кортеж означает доступный пустой чат."""
-    query = (
-        _room_access(cookie, patient_id, doctor_id)
-        .outerjoin(DoctorMessage, DoctorMessage.patient_id == patient_id)
-        .with_only_columns(DoctorMessage.id, maintain_column_froms=True)
-        .order_by(DoctorMessage.id.desc()).limit(PAGE_SIZE + 1)
-    )
-    ids = list(db.scalars(query))
-    if not ids:
-        return None
-    return tuple(message_id for message_id in ids[:PAGE_SIZE] if message_id is not None), len(ids) > PAGE_SIZE
+    older = rows[PAGE_SIZE - 1][1] if len(rows) > PAGE_SIZE else None
+    replace = after == 0 or (older is not None and rows[PAGE_SIZE][2] is not None)
+    return ChatUpdate(rows[0][0], [row[2] for row in rows[:PAGE_SIZE] if row[2] is not None], older, replace)
 
 
 def save_message(
@@ -141,11 +132,21 @@ def save_message(
     if "\0" in text or any("\ud800" <= char <= "\udfff" for char in text):
         raise MessageError("Уберите необычные символы из сообщения и попробуйте ещё раз.")
 
+    postgres = db.get_bind().dialect.name == "postgresql"
+    if postgres:
+        # Сериализуем записи одного чата ДО выдачи ID: иначе поздний COMMIT с меньшим
+        # ID может остаться за уже продвинувшимся HTTP-курсором. SQLite сериализует записи сама.
+        lock = _room_access(cookie, patient_id, doctor_id, lock_patient=True).with_only_columns(
+            User.id, maintain_column_froms=True,
+        )
+        if db.scalar(lock) is None:
+            raise ChatUnavailable("Доступ к чату изменился. Скопируйте черновик и обновите страницу.")
+
     source = _room_access(cookie, patient_id, doctor_id).with_only_columns(
         literal(patient_id), User.id, User.role, literal(submission_id), literal(text),
         literal(datetime.now(UTC).replace(tzinfo=None)), maintain_column_froms=True,
     )
-    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    insert = pg_insert if postgres else sqlite_insert
     statement = (
         insert(DoctorMessage)
         .from_select(["patient_id", "sender_id", "sender_role", "submission_id", "text", "sent_at"], source)
@@ -166,4 +167,4 @@ def save_message(
             raise SubmissionConflict("Этот текст не отправлен. Черновик сохранён. Проверьте его и нажмите «Отправить».")
         return
     notification_sync.enqueue_chat(db, patient_id, doctor_id, cookie["user_id"])
-    chat_events.commit_message(db, patient_id)
+    db.commit()

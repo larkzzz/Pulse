@@ -1,0 +1,8 @@
+{% include "partials/doctor_chat_composer.html" %}
+{% if revoked %}
+  {% include "partials/doctor_chat_revoked.html" %}
+{% elif messages %}
+  {% include "partials/doctor_chat_update.html" %}
+{% elif sent %}
+  <div id="doctor-chat-status" hx-swap-oob="innerHTML"></div>
+{% endif %}

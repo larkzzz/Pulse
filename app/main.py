@@ -14,7 +14,7 @@ from app.access import AccessDenied, AuthenticationRequired
 from app.config import BASE_DIR, settings
 from app.database import Base, SessionLocal, engine, migrate_schema
 from app.routers import admin, assistant, auth, cabinet, doctor, doctor_chat, help, notifications, patient
-from app.services import chat_events, notification_sync
+from app.services import notification_sync
 from app.services.background import periodic
 from app.services.demo import seed_demo_data
 from app.services.sessions import MAX_AGE
@@ -28,7 +28,6 @@ async def lifespan(_: FastAPI):
         with SessionLocal() as db:
             seed_demo_data(db)
     async with AsyncExitStack() as stack:
-        await stack.enter_async_context(chat_events.listen(engine))
         if settings.notifications_enabled:
             with SessionLocal.begin() as db:
                 notification_sync.bootstrap(db)

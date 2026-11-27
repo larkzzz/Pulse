@@ -1,11 +1,13 @@
-{% if not room %}
-  <div id="doctor-chat-thread" hx-swap-oob="innerHTML"></div>
-  <div id="doctor-chat-status" hx-swap-oob="innerHTML">Доступ к чату изменился. Скопируйте черновик и обновите страницу.</div>
-{% else %}
+{% if replace_thread %}
   <div id="doctor-chat-thread" hx-swap-oob="innerHTML">
     {% include "partials/doctor_chat_thread.html" %}
   </div>
-  <div id="doctor-chat-status" hx-swap-oob="innerHTML">
-    {% if connected %}Чат подключён.{% else %}Переписка обновлена.{% endif %}
-  </div>
+{% else %}
+  <ol id="doctor-chat-messages" hx-swap-oob="afterbegin">{% include "partials/doctor_chat_messages.html" %}</ol>
+  {% if older %}
+    <div hx-swap-oob="delete:#doctor-chat-messages > li:nth-child(n+21)"></div>
+  {% endif %}
+  <div id="doctor-chat-older" hx-swap-oob="innerHTML">{% include "partials/doctor_chat_older.html" %}</div>
 {% endif %}
+<input type="hidden" id="doctor-chat-cursor" name="after" value="{{ cursor }}" hx-swap-oob="true">
+<div id="doctor-chat-status" hx-swap-oob="innerHTML">{% if refreshed %}Переписка обновлена.{% endif %}</div>

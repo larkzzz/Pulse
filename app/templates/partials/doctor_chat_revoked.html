@@ -1,0 +1,8 @@
+<div id="doctor-chat-thread" hx-swap-oob="innerHTML"></div>
+<div id="doctor-chat-refresh-control" hx-swap-oob="innerHTML"></div>
+<div id="doctor-chat-status" hx-swap-oob="innerHTML">
+  {{ revoked }}
+  {% if login_required and not read_only %}
+    <a class="doctor-history-link" href="/login" target="_blank" rel="noopener">Войти снова (в новой вкладке)</a>
+  {% endif %}
+</div>

@@ -1,35 +1,33 @@
-"""Чат с врачом: HTML-страницы и обновления по WebSocket для HTMX."""
-import asyncio
+"""Чат с врачом: HTML-страницы и частичные обновления по HTTP."""
 import hmac
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
-from starlette.concurrency import run_in_threadpool
 
 from app.access import AccessDenied, AuthenticationRequired, require_roles
 from app.config import settings
-from app.database import SessionLocal, get_db
+from app.database import get_db
 from app.models import User
-from app.services import chat_events, doctor_chat as chat, sessions
+from app.services import doctor_chat as chat, sessions
 from app.web import templates
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-_CHECK_INTERVAL = 5.0
 _participant = require_roles("doctor", "patient")
+_REVOKED = "Доступ к чату изменился. Скопируйте черновик и обновите страницу."
 
 
 def _not_found() -> HTTPException:
-    return HTTPException(404, "Переписка не найдена")
+    return HTTPException(404, "Переписка не найдена", headers=PRIVATE)
 
 
 def chat_context(db: Session, patient_id: int, viewer: User, before: int | None = None) -> dict:
     messages, older = chat.history(db, patient_id, before)
     return {
-        "messages": messages, "older": older,
+        "messages": messages, "older": older, "cursor": messages[0].id if messages else 0,
         "patient_id": patient_id, "viewer_id": viewer.id, "viewer_role": viewer.role,
     }
 
@@ -39,18 +37,23 @@ def _csrf(request: Request) -> str:
     return hmac.digest(settings.secret_key.encode(), f"doctor-chat:{login_id}".encode(), "sha256").hex()
 
 
-def composer_context(request: Request, patient_id: int, doctor_id: int) -> dict:
+def composer_context(request: Request, patient_id: int, doctor_id: int, viewer_role: str) -> dict:
     return {
         "message_action": f"/doctor-chat/{patient_id}/messages", "channel_doctor_id": doctor_id,
+        "chat_page": _chat_page(patient_id, viewer_role),
         "csrf_token": _csrf(request), "max_message_length": chat.MAX_MESSAGE_LENGTH,
         "submission_id": uuid4().hex,
     }
 
 
+def _chat_page(patient_id: int, role: str) -> str:
+    return "/doctor-chat" if role == "patient" else f"/doctor/patients/{patient_id}"
+
+
 def _draft_only(request: Request, message: str, error: str, *, login_required: bool = False) -> HTMLResponse:
-    return templates.TemplateResponse(request, "partials/doctor_chat_composer.html", {
+    return templates.TemplateResponse(request, "partials/doctor_chat_send.html", {
         "draft": message[:chat.MAX_MESSAGE_LENGTH], "error": error,
-        "read_only": True, "login_required": login_required,
+        "read_only": True, "login_required": login_required, "revoked": _REVOKED,
     }, headers=PRIVATE)
 
 
@@ -63,7 +66,7 @@ def patient_chat(
     return templates.TemplateResponse(request, "patient/doctor_chat.html", {
         "patient": patient, "active_tab": "doctor", "doctor": doctor,
         **chat_context(db, patient.id, patient),
-        **(composer_context(request, patient.id, doctor.id) if doctor else {}),
+        **(composer_context(request, patient.id, doctor.id, patient.role) if doctor else {}),
     }, headers=PRIVATE)
 
 
@@ -78,16 +81,49 @@ def chat_history(
     allowed = viewer.id == patient_id if viewer.role == "patient" else chat.can_chat(db, viewer, patient_id)
     if not allowed:
         raise _not_found()
-    back = "/doctor-chat" if viewer.role == "patient" else f"/doctor/patients/{patient_id}"
     return templates.TemplateResponse(request, "doctor/chat_history.html", {
-        "back": back, "active_tab": "doctor", **chat_context(db, patient_id, viewer, before),
+        "back": _chat_page(patient_id, viewer.role), "active_tab": "doctor",
+        **chat_context(db, patient_id, viewer, before),
+    }, headers=PRIVATE)
+
+
+def _delta_context(patient_id: int, delta: chat.ChatUpdate) -> dict:
+    return {
+        "patient_id": patient_id, "viewer_id": delta.viewer_id, "messages": delta.messages,
+        "older": delta.older, "replace_thread": delta.replace,
+        "cursor": delta.messages[0].id if delta.messages else 0,
+    }
+
+
+@router.get("/doctor-chat/{patient_id}/updates", response_class=HTMLResponse)
+def chat_updates(
+    request: Request, patient_id: int, after: int = 0, doctor_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    if not _valid_id(patient_id) or not _valid_id(after, allow_zero=True) or (
+        doctor_id is not None and not _valid_id(doctor_id)
+    ):
+        raise _not_found()
+    delta = chat.updates(db, request.session, patient_id, doctor_id, after)
+    if delta is None:
+        viewer = sessions.session_user(db, request.session)
+        error = "Сеанс завершился. Скопируйте черновик и войдите снова." if viewer is None else _REVOKED
+        if request.headers.get("HX-Request") == "true":
+            return templates.TemplateResponse(request, "partials/doctor_chat_revoked.html", {
+                "revoked": error, "login_required": viewer is None,
+            }, headers={**PRIVATE, "HX-Trigger": '{"chat-revoked":{"target":"#doctor-chat-room"}}'})
+        return PlainTextResponse(error, status_code=401 if viewer is None else 404, headers=PRIVATE)
+    if not delta.messages:
+        return Response(status_code=204, headers=PRIVATE)
+    return templates.TemplateResponse(request, "partials/doctor_chat_update.html", {
+        **_delta_context(patient_id, delta), "refreshed": True,
     }, headers=PRIVATE)
 
 
 @router.post("/doctor-chat/{patient_id}/messages", response_class=HTMLResponse)
 def send_message(
     request: Request, patient_id: int, doctor_id: int = Form(0), submission_id: str = Form(""),
-    message: str = Form(""), csrf_token: str = Form(""),
+    message: str = Form(""), csrf_token: str = Form(""), after: int = Form(0),
     db: Session = Depends(get_db),
 ):
     htmx = request.headers.get("HX-Request") == "true"
@@ -103,11 +139,11 @@ def send_message(
     if viewer.role not in ("doctor", "patient"):
         raise AccessDenied
     if not csrf_token.isascii() or not hmac.compare_digest(_csrf(request), csrf_token):
-        raise HTTPException(403, "Форма устарела. Откройте страницу заново.")
-    if not _valid_id(patient_id) or not _valid_id(doctor_id):
+        raise HTTPException(403, "Форма устарела. Откройте страницу заново.", headers=PRIVATE)
+    if not _valid_id(patient_id) or not _valid_id(doctor_id) or not _valid_id(after, allow_zero=True):
         raise _not_found()
 
-    context = composer_context(request, patient_id, doctor_id)
+    context = composer_context(request, patient_id, doctor_id, viewer.role)
     try:
         chat.save_message(db, request.session, patient_id, doctor_id, submission_id, message)
     except chat.ChatUnavailable as exc:
@@ -120,83 +156,15 @@ def send_message(
             context["submission_id"] = submission_id
     else:
         if not htmx:
-            back = "/doctor-chat" if viewer.role == "patient" else f"/doctor/patients/{patient_id}"
-            return RedirectResponse(back, status_code=303, headers=PRIVATE)
+            return RedirectResponse(context["chat_page"], status_code=303, headers=PRIVATE)
         context["sent"] = True
-    return templates.TemplateResponse(request, "partials/doctor_chat_composer.html", context, headers=PRIVATE)
+        delta = chat.updates(db, request.session, patient_id, doctor_id, after)
+        if delta is None:
+            context.update(read_only=True, revoked=_REVOKED)
+        elif delta.messages:
+            context.update(_delta_context(patient_id, delta))
+    return templates.TemplateResponse(request, "partials/doctor_chat_send.html", context, headers=PRIVATE)
 
 
-def _valid_id(value: int) -> bool:
-    return 0 < value <= 2_147_483_647
-
-
-def _same_origin(websocket: WebSocket) -> bool:
-    # WebSocket отправляет cookie и при запросе со сторонней страницы.
-    # За TLS-прокси Uvicorn должен получать доверенный X-Forwarded-Proto.
-    scheme = "https" if websocket.url.scheme == "wss" else "http"
-    return websocket.headers.getlist("origin") == [f"{scheme}://{websocket.url.netloc}"]
-
-
-def _room(cookie: dict, patient_id: int, doctor_id: int | None) -> chat.Room | None:
-    with SessionLocal() as db:
-        return chat.room(db, cookie, patient_id, doctor_id)
-
-
-def _room_version(cookie: dict, patient_id: int, doctor_id: int):
-    with SessionLocal() as db:
-        return chat.room_version(db, cookie, patient_id, doctor_id)
-
-
-def _frame(patient_id: int, room: chat.Room | None, *, connected: bool = False) -> str:
-    return templates.get_template("partials/doctor_chat_update.html").render(
-        patient_id=patient_id, room=room, connected=connected,
-        messages=room.messages if room else [], older=room.older if room else None,
-        viewer_id=room.viewer_id if room else None,
-    )
-
-
-@router.websocket("/doctor-chat/ws/{patient_id}")
-async def chat_socket(websocket: WebSocket, patient_id: int, doctor_id: int | None = None):
-    if not _same_origin(websocket) or not _valid_id(patient_id) or (doctor_id is not None and not _valid_id(doctor_id)):
-        await websocket.close(code=1008)
-        return
-    cookie = dict(websocket.session)
-    with chat_events.subscribe(patient_id) as signal:
-        room = await run_in_threadpool(_room, cookie, patient_id, doctor_id)
-        if room is None:
-            await websocket.close(code=1008)
-            return
-        await websocket.accept()
-        doctor_id = room.doctor_id
-        reader = asyncio.create_task(websocket.receive())
-        wake = asyncio.create_task(signal.wait())
-        try:
-            await websocket.send_text(_frame(patient_id, room, connected=True))
-            while True:
-                done, _ = await asyncio.wait({reader, wake}, timeout=_CHECK_INTERVAL)
-                if reader in done:
-                    if reader.result()["type"] != "websocket.disconnect":
-                        await websocket.close(code=1008)  # Отправка сообщений идёт через HTTP-форму.
-                    return
-                if wake in done:
-                    signal.clear()
-                    wake = asyncio.create_task(signal.wait())
-                    updated = await run_in_threadpool(_room, cookie, patient_id, doctor_id)
-                else:
-                    version = await run_in_threadpool(_room_version, cookie, patient_id, doctor_id)
-                    if version == room.version:
-                        continue
-                    updated = None if version is None else await run_in_threadpool(_room, cookie, patient_id, doctor_id)
-                if updated is None:
-                    await websocket.send_text(_frame(patient_id, None))
-                    await websocket.close(code=1008)
-                    return
-                if updated.version != room.version:
-                    await websocket.send_text(_frame(patient_id, updated))
-                room = updated
-        except WebSocketDisconnect:
-            pass
-        finally:
-            reader.cancel()
-            wake.cancel()
-            await asyncio.gather(reader, wake, return_exceptions=True)
+def _valid_id(value: int, *, allow_zero: bool = False) -> bool:
+    return (0 if allow_zero else 1) <= value <= 2_147_483_647

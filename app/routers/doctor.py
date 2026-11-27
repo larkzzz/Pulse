@@ -48,7 +48,7 @@ def _patients_page(request: Request, db: Session, doctor: Doctor, patient_id: in
     if patient is not None:
         context.update(patient_day(db, patient.id, local_now().date()))
         context.update(chat_context(db, patient.id, doctor.account))
-        context.update(composer_context(request, patient.id, doctor.id))
+        context.update(composer_context(request, patient.id, doctor.id, "doctor"))
     return templates.TemplateResponse(request, "doctor/patients.html", context, headers=PRIVATE)
 
 
