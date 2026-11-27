@@ -50,7 +50,9 @@ def test_notification_sync_and_delivery_on_postgresql(notification_db):
                 service.headers["Authorization"] = f"Bearer {TOKEN}"
                 notification_sync.relay_pending(backend, service)
                 with delivery.begin() as db:
-                    assert db.get(Recipient, patient_id).body["email_verified"]
+                    snapshot = db.get(Recipient, patient_id)
+                    assert snapshot is not None and snapshot.body["email_verified"]
+                    assert [item["id"] for item in snapshot.body["push"]] == [push_id]
                     db.add(DeadDevice(id=push_id))
                 notification_sync.relay_pending(backend, service)
                 notification_sync.relay_pending(backend, service)

@@ -57,7 +57,8 @@ def subscribe(db: Session, user_id: int, browser: str, device: PushDevice, *, re
         raise DeviceConflict
     if existing and (existing.user_id != user_id or existing.browser_id != browser):
         raise DeviceConflict
-    payload = device.model_dump()
+    # ID подписки задаёт сервер и хранит отдельно от данных браузера.
+    payload = device.model_dump(include={"endpoint", "keys"})
     if current:
         if current.subscription == payload:
             return

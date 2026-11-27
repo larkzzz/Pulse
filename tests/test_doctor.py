@@ -1,8 +1,11 @@
 import os
 import re
 from base64 import b64decode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from threading import Event
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -10,7 +13,7 @@ import pytest
 import qrcode
 from fastapi.testclient import TestClient
 from qrcode.image.svg import SvgPathFillImage
-from sqlalchemy import create_engine, delete, func, select, update
+from sqlalchemy import create_engine, delete, event, func, select, update
 from sqlalchemy.engine import make_url
 
 from app import main
@@ -172,6 +175,63 @@ def test_chat_delivers_both_ways_and_deduplicates_a_retry_after_missing_ack(clie
         assert [(row.sender_role, row.text) for row in rows] == [
             ("patient", "<b>Вопрос пациента</b>"), ("doctor", "Ответ врача"),
         ]
+
+
+@pytest.mark.skipif(not POSTGRES_URL, reason="Укажите PULSE_TEST_POSTGRES_URL")
+def test_postgresql_chat_cursor_does_not_skip_concurrent_sends(monkeypatch):
+    with _postgres_schema() as url, _test_client(url, monkeypatch) as patient:
+        _login(patient, DEMO_PATIENT, "/")
+        physician = _login(TestClient(app), DEMO_DOCTOR, "/doctor")
+        with SessionLocal() as db:
+            patient_id = db.scalar(select(User.id).where(User.email == DEMO_PATIENT))
+        first = _message_form(patient.get("/doctor-chat"), "Первое параллельное сообщение")
+        second = _message_form(physician.get("/doctor"), "Второе параллельное сообщение")
+        cursor = first["after"]
+        first_inserted, second_lock_started, release_first = Event(), Event(), Event()
+        pids = {}
+        engine = main.engine
+
+        @event.listens_for(engine, "after_cursor_execute")
+        def hold_first(conn, _cursor, statement, _params, context, _executemany):
+            if statement.startswith("INSERT INTO doctor_messages") and any(
+                first["submission_id"] in params.values() for params in context.compiled_parameters
+            ):
+                pids["first"] = conn.connection.driver_connection.info.backend_pid
+                first_inserted.set()
+                assert release_first.wait(10), "Тест не разрешил завершить первую отправку"
+
+        @event.listens_for(engine, "before_cursor_execute")
+        def observe_second(conn, _cursor, statement, _params, _context, _executemany):
+            if first_inserted.is_set() and "FOR UPDATE OF" in statement:
+                pids["second"] = conn.connection.driver_connection.info.backend_pid
+                second_lock_started.set()
+
+        with ThreadPoolExecutor(max_workers=2) as threads:
+            try:
+                first_post = threads.submit(_send, patient, patient_id, first)
+                assert first_inserted.wait(5)
+                second_post = threads.submit(_send, physician, patient_id, second)
+                assert second_lock_started.wait(3), "Вторая отправка не заблокировала строку перед вставкой"
+                with engine.connect() as observer:
+                    deadline = monotonic() + 3
+                    while pids["first"] not in observer.scalar(select(func.pg_blocking_pids(pids["second"]))):
+                        assert monotonic() < deadline, "Вторая транзакция не ждёт фиксации первой"
+                        sleep(0.02)
+                    assert cursor == observer.scalar(select(func.max(DoctorMessage.id)).where(
+                        DoctorMessage.patient_id == patient_id,
+                    ))
+            finally:
+                release_first.set()
+
+            first_ack = first_post.result(timeout=5)
+            second_ack = second_post.result(timeout=5)
+
+        for ack in (first_ack, second_ack):
+            assert "Сообщение отправлено" in ack.text
+        delta = _updates(patient, patient_id, cursor, first["doctor_id"])
+        assert delta.text.count(first["message"]) == delta.text.count(second["message"]) == 1
+        assert delta.text.index(second["message"]) < delta.text.index(first["message"])
+        assert _updates(patient, patient_id, _cursor(delta), first["doctor_id"]).status_code == 204
 
 
 @pytest.mark.parametrize(("payload", "expected"), [
