@@ -7,7 +7,7 @@
           hx-get="/doctor-chat/{{ patient_id }}/updates?doctor_id={{ channel_doctor_id }}"
           hx-include="#doctor-chat-cursor" hx-swap="none" hx-sync="#doctor-chat-room:drop"
           hx-disabled-elt="#doctor-chat-refresh, #doctor-chat-send" hx-request='{"timeout": 12000}'
-          hx-on::after-request="const status = document.getElementById('doctor-chat-status'); if (event.detail.xhr.status === 204) status.textContent = 'Новых сообщений нет.'; else if (event.detail.failed) status.textContent = 'Не удалось проверить новые сообщения.'">
+          hx-on::after-request="const status = document.getElementById('doctor-chat-status'); if (event.detail.xhr.status === 204) status.textContent = 'Новых сообщений нет.'; else if (event.detail.failed || event.detail.xhr.status === 0) status.textContent = 'Не удалось проверить новые сообщения.'">
       <button id="doctor-chat-refresh" class="btn-second" type="submit">Проверить новые сообщения</button>
     </form>
   </div>

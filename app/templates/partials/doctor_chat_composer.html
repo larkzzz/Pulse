@@ -14,7 +14,7 @@
         hx-target="#doctor-chat-composer" hx-swap="outerHTML" hx-sync="#doctor-chat-room:drop"
         hx-include="#doctor-chat-cursor" hx-disabled-elt="find textarea, find button, #doctor-chat-refresh"
         hx-request='{"timeout": 12000}'
-        hx-on::after-request="if (event.detail.failed) this.querySelector('#doctor-chat-send-status').textContent = 'Не удалось подтвердить отправку. Текст сохранён. Проверьте соединение и попробуйте ещё раз.'">
+        hx-on::after-request="if (event.detail.failed || event.detail.xhr.status === 0) this.querySelector('#doctor-chat-send-status').textContent = 'Не удалось подтвердить отправку. Текст сохранён. Проверьте соединение и попробуйте ещё раз.'">
     <input type="hidden" name="submission_id" value="{{ submission_id }}">
     <input type="hidden" name="doctor_id" value="{{ channel_doctor_id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
