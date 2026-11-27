@@ -6,13 +6,14 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models
 from app.access import AccessDenied, AuthenticationRequired
-from app.config import BASE_DIR, settings
+from app.config import settings
 from app.database import Base, SessionLocal, engine, migrate_schema
+from app.http import STATIC_DIR, PrivateResponses, VersionedStaticFiles
 from app.routers import admin, assistant, auth, cabinet, doctor, doctor_chat, help, notifications, patient
 from app.services import notification_sync
 from app.services.background import periodic
@@ -46,7 +47,9 @@ app.add_middleware(
     https_only=settings.app_env == "prod",
     same_site="lax",
 )
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.add_middleware(PrivateResponses)
+app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=5)
+app.mount("/static", VersionedStaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.exception_handler(AuthenticationRequired)

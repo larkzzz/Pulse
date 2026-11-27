@@ -62,7 +62,7 @@
 
   function prepareMap() {
     const toggle = result?.querySelector("[data-show-map]");
-    if (!toggle) return { dispose() {}, async show() {} };
+    if (!toggle) return () => {};
     const mapElement = result.querySelector("[data-map]");
     const mapStatus = result.querySelector("[data-map-status]");
     let map, renderController;
@@ -127,7 +127,7 @@
         show();
       }
     });
-    return { dispose, show };
+    return dispose;
   }
 
   function setRouteFromPatient(coords, fap) {
@@ -146,7 +146,7 @@
     if (note) note.textContent = "В Яндекс Картах уже будут указаны ваше место и медпункт.";
   }
 
-  let mapView = prepareMap();
+  let disposeMap = prepareMap();
   if (!locate) return;
   if (!window.isSecureContext || !navigator.geolocation) {
     locate.disabled = true;
@@ -170,23 +170,18 @@
         });
         if (!response.ok) throw new Error();
         const html = await response.text();
-        mapView.dispose();
+        disposeMap();
         result.innerHTML = html;
         const fap = result.querySelector("[data-fap-id]");
-        mapView = prepareMap();
+        disposeMap = prepareMap();
         if (fap) {
           select.value = fap.dataset.fapId;
           setRouteFromPatient(coords, fap);
-          const hasMap = Boolean(result.querySelector("[data-map]"));
-          status.textContent = hasMap
-            ? "Нашли ближайший медпункт. Ниже — адрес, карта и маршрут от вашего места."
-            : "Нашли ближайший медпункт. Ниже — адрес и маршрут от вашего места.";
+          status.textContent = "Нашли ближайший медпункт. Ниже — адрес и маршрут от вашего места.";
           result.scrollIntoView({
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
             block: "start",
           });
-          // После поиска карта открывается сразу, отдельное нажатие не нужно.
-          mapView.show();
         } else {
           status.textContent = "";
         }
